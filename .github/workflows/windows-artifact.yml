@@ -1,0 +1,65 @@
+name: Windows Build Artifact
+
+on:
+  push:
+    branches:
+      - feat/codex-auto-import
+  workflow_dispatch:
+
+concurrency:
+  group: windows-artifact-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    name: Build Windows x64 installer and portable zip
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        shell: bash
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Build Tauri app (NSIS installer)
+        shell: bash
+        run: node scripts/tauri.cjs build --ci --config src-tauri/tauri.ci.conf.json --bundles nsis
+
+      - name: Build portable zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          node scripts/release/build_windows_portable.cjs \
+            --version "${VERSION}" \
+            --release-dir target/release \
+            --output-dir portable-assets
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cockpit-tools-windows-x64
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            target/release/bundle/nsis/*.exe
+            portable-assets/*.zip
+            target/release/cockpit-tools.exe
